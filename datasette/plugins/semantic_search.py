@@ -254,7 +254,12 @@ async def search_handler(request, datasette):
                 _query_dates, [row_id for _, row_id, _ in top_scores]
             )
         except sqlite3.Error:
-            pass
+            # Same as the date-filtered path: a broken or misconfigured
+            # mediameta.db is an error, not a search with blank dates.
+            return Response.json(
+                {"error": "Unable to perform search. Please try again later."},
+                status=500,
+            )
 
     place_map = await asyncio.to_thread(
         _lookup_place_labels, [row_id for _, row_id, _ in top_scores]
