@@ -135,6 +135,18 @@
             overflow: hidden;
             text-overflow: ellipsis;
         }
+        .photo-filename.has-place {
+            font-weight: 600;
+            margin-bottom: 2px;
+        }
+        .photo-place {
+            font-size: 12px;
+            color: #bbb;
+            margin-bottom: 4px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
         .photo-date {
             font-size: 12px;
             color: #999;
@@ -344,17 +356,30 @@
         {% set per_page = 100 %}
         {% set offset = (page - 1) * per_page %}
 
+        {# Reverse-geocoded place columns (geo_places / geo_places_detail are built by scripts/reverse_geocode.py).
+           Each table is joined only if it exists; place_labels_from_row (plugins/place_labels.py) turns them into card labels. #}
+        {% set place_col = "" %}
+        {% set place_join = "" %}
+        {% if sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geo_places'", database="mediameta") %}
+            {% set place_col = place_col ~ ", g.display_name AS geo_display_name, g.neighbourhood AS geo_neighbourhood, g.city AS geo_city, g.county AS geo_county, g.state AS geo_state, g.country AS geo_country" %}
+            {% set place_join = place_join ~ " LEFT JOIN geo_places g ON " ~ place_valid_gps_sql ~ " AND g.lat_r = round(e.GPSLatitude, 3) AND g.lon_r = round(e.GPSLongitude, 3)" %}
+        {% endif %}
+        {% if sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geo_places_detail'", database="mediameta") %}
+            {% set place_col = place_col ~ ", d.feature_name AS detail_feature_name, d.road AS detail_road, d.city AS detail_city" %}
+            {% set place_join = place_join ~ " LEFT JOIN geo_places_detail d ON " ~ place_valid_gps_sql ~ " AND d.lat_r = round(e.GPSLatitude, 5) AND d.lon_r = round(e.GPSLongitude, 5)" %}
+        {% endif %}
+
         {% if start_date and end_date %}
             {# When start_date is set, sort ASC so user sees photos from the start of their range #}
-            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path WHERE e.effective_date >= :start AND (e.effective_date <= :end || ' 23:59:59' OR e.effective_date LIKE :end || '%') ORDER BY e.effective_date ASC LIMIT :limit OFFSET :offset", {"start": start_date, "end": end_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
+            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile" ~ place_col ~ " FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path" ~ place_join ~ " WHERE e.effective_date >= :start AND (e.effective_date <= :end || ' 23:59:59' OR e.effective_date LIKE :end || '%') ORDER BY e.effective_date ASC LIMIT :limit OFFSET :offset", {"start": start_date, "end": end_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
         {% elif start_date %}
-            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path WHERE e.effective_date >= :start ORDER BY e.effective_date ASC LIMIT :limit OFFSET :offset", {"start": start_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
+            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile" ~ place_col ~ " FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path" ~ place_join ~ " WHERE e.effective_date >= :start ORDER BY e.effective_date ASC LIMIT :limit OFFSET :offset", {"start": start_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
         {% elif end_date %}
             {# Use LIKE to include all times on the end date #}
-            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path WHERE e.effective_date <= :end || ' 23:59:59' OR e.effective_date LIKE :end || '%' ORDER BY e.effective_date DESC LIMIT :limit OFFSET :offset", {"end": end_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
+            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile" ~ place_col ~ " FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path" ~ place_join ~ " WHERE e.effective_date <= :end || ' 23:59:59' OR e.effective_date LIKE :end || '%' ORDER BY e.effective_date DESC LIMIT :limit OFFSET :offset", {"end": end_date, "limit": per_page + 1, "offset": offset}, database="mediameta") %}
         {% else %}
             {# Show most recent 100 photos by default #}
-            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path WHERE e.effective_date IS NOT NULL ORDER BY e.effective_date DESC LIMIT :limit OFFSET :offset", {"limit": per_page + 1, "offset": offset}, database="mediameta") %}
+            {% set photos = sql("SELECT e.FileName, e.effective_date, e.SourceFile" ~ place_col ~ " FROM exif_with_effective_date e INNER JOIN thumbImages t ON e.SourceFile = t.path" ~ place_join ~ " WHERE e.effective_date IS NOT NULL ORDER BY e.effective_date DESC LIMIT :limit OFFSET :offset", {"limit": per_page + 1, "offset": offset}, database="mediameta") %}
         {% endif %}
 
         {# Get total count for pagination #}
@@ -402,7 +427,13 @@
                              class="photo-thumbnail"
                              loading="lazy">
                         <div class="photo-info">
+                            {% set labels = place_labels_from_row(photo) %}
+                            {% if labels.primary %}
+                            <div class="photo-filename has-place" title="{{ photo.geo_display_name or labels.primary }}&#10;{{ photo.FileName }}">{{ labels.primary }}</div>
+                            {% if labels.secondary %}<div class="photo-place">{{ labels.secondary }}</div>{% endif %}
+                            {% else %}
                             <div class="photo-filename">{{ photo.FileName }}</div>
+                            {% endif %}
                             {% if photo.effective_date %}
                             <div class="photo-date">
                                 {% if photo.effective_date|length >= 10 %}
@@ -602,8 +633,21 @@
 
                         var filenameDiv = document.createElement('div');
                         filenameDiv.className = 'photo-filename';
-                        filenameDiv.textContent = filename;
+                        if (result.place) {
+                            filenameDiv.className += ' has-place';
+                            filenameDiv.textContent = result.place;
+                            filenameDiv.title = (result.place_title || result.place) + '\n' + filename;
+                        } else {
+                            filenameDiv.textContent = filename;
+                        }
                         info.appendChild(filenameDiv);
+
+                        if (result.place_secondary) {
+                            var placeDiv = document.createElement('div');
+                            placeDiv.className = 'photo-place';
+                            placeDiv.textContent = result.place_secondary;
+                            info.appendChild(placeDiv);
+                        }
 
                         if (result.date) {
                             var dateDiv = document.createElement('div');

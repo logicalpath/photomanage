@@ -23,6 +23,11 @@
             margin: 0 0 10px 0;
             font-size: 24px;
         }
+        .photo-subtitle {
+            margin: -6px 0 10px 0;
+            font-size: 15px;
+            color: #999;
+        }
         .photo-header a {
             color: #4a9eff;
             text-decoration: none;
@@ -93,18 +98,16 @@
 
             {# Reverse-geocoded place name (geo_places is built by scripts/reverse_geocode.py) #}
             {% set place = none %}
-            {% set place_label = '' %}
             {% if has_gps and sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geo_places'", database="mediameta") %}
                 {% set place_rows = sql("SELECT * FROM geo_places WHERE lat_r = round(:lat, 3) AND lon_r = round(:lon, 3)", {"lat": photo.GPSLatitude, "lon": photo.GPSLongitude}, database="mediameta") %}
                 {% if place_rows %}
                     {% set place = place_rows[0] %}
-                    {% set parts = [place.city or place.neighbourhood, place.county, place.state, place.country] | select | list %}
-                    {% set place_label = (parts | join(', ')) if parts else (place.display_name or '') %}
                 {% endif %}
             {% endif %}
 
             {# Street-level detail (geo_places_detail: scripts/reverse_geocode.py --detail) #}
             {% set street_label = '' %}
+            {% set d = none %}
             {% if has_gps and sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geo_places_detail'", database="mediameta") %}
                 {% set detail_rows = sql("SELECT * FROM geo_places_detail WHERE lat_r = round(:lat, 5) AND lon_r = round(:lon, 5)", {"lat": photo.GPSLatitude, "lon": photo.GPSLongitude}, database="mediameta") %}
                 {% if detail_rows %}
@@ -118,7 +121,10 @@
             {% endif %}
 
             <div class="photo-header">
-                <h1>{{ place_label or photo.FileName }}</h1>
+                {# Two-line heading: most specific name, then city/county/state/country (plugins/place_labels.py) #}
+                {% set labels = place_labels(place, d) %}
+                <h1>{{ labels.primary or photo.FileName }}</h1>
+                {% if labels.full %}<div class="photo-subtitle">{{ labels.full }}</div>{% endif %}
                 {% set back_q = request.args.get('q', '') %}
                 {% set back_start = request.args.get('start_date', '') %}
                 {% set back_end = request.args.get('end_date', '') %}
@@ -177,8 +183,7 @@
                     {% if has_gps %}
                     <div class="info-label">Location:</div>
                     <div class="info-value">
-                        {% if street_label %}{{ street_label }}<br>{% endif %}
-                        {% if place_label %}{{ place_label }}<br>{% endif %}
+                        {% if street_label and street_label != labels.primary %}{{ street_label }}<br>{% endif %}
                         <span{% if place %} style="color:#888;font-size:0.85em"{% endif %}>{{ photo.GPSLatitude }}, {{ photo.GPSLongitude }}</span>
                         {% if (place and (place.display_name or place.city)) or street_label %}
                         <br><span style="color:#888;font-size:0.75em">Place data &copy; <a href="https://www.openstreetmap.org/copyright" style="color:#4a9eff">OpenStreetMap</a> contributors</span>
